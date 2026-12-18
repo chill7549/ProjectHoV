@@ -12,11 +12,12 @@ export type Snapshot = {
 
 const ROUND = 90
 export const WALK_SPEED = 3.15
-const GOAL = 3
+export type SeatRole=Role|'partner'
+const team=(seat:SeatRole):Role=>seat==='hero'?'hero':'villain'
 const REACH = 1.35
 const EPS = 1e-8
 const roles = ['hero', 'villain'] as const
-const opposite = (role: Role) => role === 'hero' ? 'villain' : 'hero'
+const opposite = (role: SeatRole) => role === 'hero' ? 'villain' : 'hero'
 const random = (min: number, max: number) => min + Math.random() * (max - min)
 const choose = <T>(arr: T[]) => arr[Math.floor(Math.random() * arr.length)]
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
@@ -85,6 +86,7 @@ class Player {
   dz = 0
   notices: Notice[] = []
   serial = 0
+  hintAt = Infinity
   bot = false
   thinkAt = 0
   playAt = random(5, 9)
@@ -101,39 +103,43 @@ export class Match {
   private score = 0
   private winner: Role | null = null
   private reason = ''
-  private players = { hero: new Player(), villain: new Player() }
+  private players = { hero: new Player(), villain: new Player(), partner:new Player() }
   private actors: Actor[]
   private crowd: Actor[]
   private nextFlute = random(1.7, 3)
-  private trail: { time: number, z: number }[] = []
-  private hintAt = Infinity
+  private trail: { time: number, z: number, partner:number }[] = []
+  private roles:readonly SeatRole[]
+  private goal:number
 
-  constructor() {
+  constructor(trio=false) {
+    this.roles=trio?['hero','villain','partner']:roles
+    this.goal=trio?5:3
     const h = this.players.hero.actor
     const v = this.players.villain.actor
     h.style = Math.floor(random(1, 7))
     v.style = 0
     const styles = shuffled([0, 0, h.style, 7, 8, 9, ...shuffled([1,2,3,4,5,6]).slice(0, 2)])
     const standing = styles.map(style => Object.assign(new Actor(), { style }))
+    if(trio)standing[0]=this.players.partner.actor
     shuffled([h, v, ...standing]).forEach((a, i) => {
       a.x = (i % 2 ? .68 : -.68) + random(-.18, .18)
       a.z = (Math.floor(i / 2) - 2) * 3 + random(-.65, .65)
     })
     const seats = shuffled([-6.9,-6.12,-5.34,-1.6,-.8,0,.8,1.6,5.34,6.12,6.9]).slice(0, 4)
-    this.crowd = [...standing, ...seats.map(z => {
+    this.crowd = [...standing.filter(a=>a!==this.players.partner.actor), ...seats.map(z => {
       const a = new Actor()
       Object.assign(a, { seat: true, x: -1.78, z, yaw: Math.PI / 2, style: Math.floor(random(1, 10)) })
       a.pose('sit', 0)
       return a
     })]
-    this.actors = shuffled([h, v, ...this.crowd])
+    this.actors = shuffled([h, v, ...(trio?[this.players.partner.actor]:[]), ...this.crowd])
     this.actors.forEach((a, i) => { a.id = i + 1 })
-    this.trail.push({ time: 0, z: v.z })
+    this.trail.push({ time: 0, z: v.z, partner:this.players.partner.actor.z })
     this.notify('열차가 출발합니다', 'notice')
   }
 
-  private notify(text: string, kind: Notice['kind'], only?: Role) {
-    for (const role of roles) {
+  private notify(text: string, kind: Notice['kind'], only?: SeatRole) {
+    for (const role of this.roles) {
       if (only && only !== role) continue
       const p = this.players[role]
       p.notices.push({ id: ++p.serial, text, kind })
@@ -144,12 +150,11 @@ export class Match {
   private finish(winner: Role, reason: string) {
     this.winner = winner
     this.reason = reason
-    this.players[winner].actor.pose('cheer', this.time)
-    this.players[opposite(winner)].actor.pose('lose', this.time)
+    for(const r of this.roles)this.players[r].actor.pose(team(r)===winner?'cheer':'lose',this.time)
     this.notify(reason, 'notice')
   }
 
-  setBot(role: Role, enabled: boolean) {
+  setBot(role: SeatRole, enabled: boolean) {
     const p = this.players[role]
     p.bot = enabled
     p.dx = p.dz = 0
@@ -157,7 +162,7 @@ export class Match {
     p.watch = null
   }
 
-  input(role: Role, dx: number, dz: number) {
+  input(role: SeatRole, dx: number, dz: number) {
     if (this.winner || !Number.isFinite(dx) || !Number.isFinite(dz)) return
     const p = this.players[role]
     p.dx = bound(dx, 10)
@@ -173,6 +178,8 @@ export class Match {
     let best = REACH
     for (const other of this.actors) {
       if (other === actor) continue
+      const {villain,partner}=this.players
+      if((actor===villain.actor&&other===partner.actor)||(actor===partner.actor&&other===villain.actor))continue
       const d = distance(actor, other)
       if (d <= best) {
         best = d
@@ -182,7 +189,7 @@ export class Match {
     return nearest
   }
 
-  act(role: Role, action: 'attack' | 'skill' | 'blend') {
+  act(role: SeatRole, action: 'attack' | 'skill' | 'blend') {
     const p = this.players[role]
     const a = p.actor
     if (this.winner || a.duration) return
@@ -190,15 +197,16 @@ export class Match {
       p.dx = p.dz = 0
       a.pose(a.action === 'phone' ? 'idle' : 'phone', this.time)
     } else if (action === 'skill' && p.skillAt <= this.time + EPS) {
-      if (role === 'villain') {
+      if (role !== 'hero') {
         p.dx = p.dz = 0
         a.yaw = a.z > 0 ? 2.25 : .89
         a.pose('flute', this.time, 3)
         p.skillAt = this.time + 12
-        this.hintAt = this.time + 1.2
+        p.hintAt = this.time + 1.2
       } else {
         p.skillAt = this.time + 10
-        const dz = this.trail[0].z - a.z
+        const first=this.trail[0]
+        const dz = this.roles.length===3&&Math.abs(first.partner-a.z)<Math.abs(first.z-a.z)?first.partner-a.z:first.z-a.z
         const where = Math.abs(dz) < 1.6 ? '근처' : dz > 0 ? '왼쪽' : '오른쪽'
         this.notify('목격담 · 1초 전 빌런은 ' + where + '에 있었어요', 'info', role)
       }
@@ -207,7 +215,7 @@ export class Match {
     }
   }
 
-  private attack(role: Role) {
+  private attack(role: SeatRole) {
     const p = this.players[role]
     const a = p.actor
     const target = this.nearest(a)
@@ -218,7 +226,7 @@ export class Match {
       return
     }
     a.yaw = Math.atan2(target.x - a.x, target.z - a.z)
-    const enemy = this.players[opposite(role)]
+    const enemy = role==='hero'&&target===this.players.partner.actor?this.players.partner:this.players[opposite(role)]
     if (target !== enemy.actor) {
       p.complaints++
       p.cleared.add(target.id)
@@ -231,13 +239,17 @@ export class Match {
     if (enemy.safeUntil > this.time + EPS) return
     enemy.safeUntil = this.time + 1.2
     enemy.hp--
+    if(role==='hero'&&this.roles.length===3){
+      for(const ally of [this.players.villain,this.players.partner]){ally.hp=enemy.hp;ally.safeUntil=enemy.safeUntil}
+      this.notify('팀 체력이 줄었어요!', 'hit', 'partner')
+    }
     target.pose('hurt', this.time, .55)
     this.notify('상대에게 명중!', 'hit', role)
     this.notify('공격을 받았어요!', 'hit', opposite(role))
     // A visible attack is evidence even for a bot. It only remembers briefly.
     if (enemy.bot) this.watch(enemy, a, 4.5)
     if (p.bot) p.forgetAt = this.time + 3
-    if (enemy.hp === 0) this.finish(role, '상대에게 두 번 명중')
+    if (enemy.hp === 0) this.finish(team(role), '상대에게 두 번 명중')
   }
 
   tick(dt: number) {
@@ -256,29 +268,29 @@ export class Match {
         if (before + EPS < stop && this.time + EPS >= stop) this.notify('정차 중 · 출입문이 열립니다', 'notice')
       }
       this.updateCrowd(step)
-      for (const role of roles) {
+      for (const role of this.roles) {
         this.updatePlayer(role, step)
         if (this.winner) break
       }
-      this.trail.push({ time: this.time, z: this.players.villain.actor.z })
+      this.trail.push({ time: this.time, z: this.players.villain.actor.z, partner:this.players.partner.actor.z })
       while (this.trail.length > 1 && this.trail[1].time <= this.time - 1 + EPS) this.trail.shift()
     }
   }
 
-  private updatePlayer(role: Role, dt: number) {
+  private updatePlayer(role: SeatRole, dt: number) {
     const p = this.players[role]
     const a = p.actor
-    if (a.action === 'flute' && this.time + EPS >= this.hintAt) {
+    if (a.action === 'flute' && this.time + EPS >= p.hintAt) {
       this.players.hero.lastReport = area(a.z)
       this.players.hero.reportUntil = this.time + 1.8
       this.notify(area(a.z) + '에서 단소 시비 발생!', 'notice', 'hero')
-      this.hintAt = Infinity
+      p.hintAt = Infinity
     }
     if (a.duration && this.time + EPS >= a.started + a.duration) {
       if (a.action === 'flute') {
         this.score++
-        this.notify('단소 시비 성공 · 소동 ' + this.score + '/' + GOAL, 'score')
-        if (this.score === GOAL) return this.finish('villain', '소동 3회 성공')
+        this.notify('단소 시비 성공 · 소동 ' + this.score + '/' + this.goal, 'score')
+        if (this.score === this.goal) return this.finish('villain', '소동 '+this.goal+'회 성공')
       }
       a.pose('idle', this.time)
     }
@@ -335,7 +347,7 @@ export class Match {
     p.reactAt = this.time + random(.8, 1.55)
   }
 
-  private think(role: Role) {
+  private think(role: SeatRole) {
     const p = this.players[role]
     const a = p.actor
     p.thinkAt = this.time + random(.22, .4)
@@ -374,13 +386,13 @@ export class Match {
     this.input(role, a.destination.x - a.x, a.destination.z - a.z)
   }
 
-  view(role: Role): Snapshot {
+  view(role: SeatRole): Snapshot {
     const p = this.players[role]
     const phase = this.time % 30
     const doors = this.time < 30 ? 0 : Math.max(0, Math.min(1, phase / .8, (5 - phase) / .8))
     return {
-      time: this.time, remaining: ROUND - this.time, doors, score: this.score, goal: GOAL,
-      role, self: p.actor.id, hp: p.hp, complaints: p.complaints,
+      time: this.time, remaining: ROUND - this.time, doors, score: this.score, goal: this.goal,
+      role:team(role), self: p.actor.id, hp: p.hp, complaints: p.complaints,
       attackCd: Math.max(0, p.attackAt - this.time), skillCd: Math.max(0, p.skillAt - this.time),
       target: this.nearest(p.actor)?.id ?? null, actors: this.actors.map(a => a.publicView(this.time)),
       events: p.notices.map(e => ({ ...e })), winner: this.winner, reason: this.reason

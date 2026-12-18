@@ -16,10 +16,10 @@ export class Subway {
     const url=new URL(request.url)
     const mode=url.pathname.split('/').pop()
     const code=url.searchParams.get('id')!
-    let room=Array.from(this.rooms).find(r=>r.seats.size===1)
+    let room=Array.from(this.rooms).find(r=>r.seats.size<r.game.capacity)
     if(mode==='join' && !room)return error('Expired or full',409)
     if(!room){
-      room={seats:new Set(),game:new Train(),last:0,private:mode!=='quick'}
+      room={seats:new Set(),game:new Train(mode==='trio'?3:2),last:0,private:mode!=='quick'}
       this.rooms.add(room)
     }
     const pair=new WebSocketPair()
@@ -45,7 +45,7 @@ export class Subway {
       this.leave(room,seat)
       return
     }
-    if(room.private&&room.seats.size<2)return
+    if(room.private&&room.seats.size<room.game.capacity)return
     let msg:unknown
     try{msg=JSON.parse(data)}catch{return}
     if(!Array.isArray(msg))return
@@ -69,8 +69,8 @@ export class Subway {
     if(room.idle!==undefined)clearTimeout(room.idle)
     room.timer=room.idle=undefined
     if(!room.seats.size){this.rooms.delete(room);return}
-    if(room.private && room.seats.size===1){
-      for(const {socket} of room.seats)socket.send('{"waiting":true}')
+    if(room.private && room.seats.size<room.game.capacity){
+      for(const {socket} of room.seats)socket.send(JSON.stringify({waiting:room.seats.size,capacity:room.game.capacity}))
     }else{
       room.last=Date.now()
       if(!this.broadcast(room)){
@@ -123,7 +123,7 @@ export default {
     const origin=request.headers.get('Origin')
     if(origin && origin!==url.origin && origin!=='https://chill7549.github.io')return error('Unknown origin',403)
     const mode=url.pathname.slice(6)
-    if(!['quick','friends','join'].includes(mode))return error('No such train',404)
+    if(!['quick','friends','trio','join'].includes(mode))return error('No such train',404)
     const code=mode==='join'?url.searchParams.get('id')||'':id()
     if(!codePattern.test(code))return error('Invalid invite',400)
     url.searchParams.set('id',code)

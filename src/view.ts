@@ -146,7 +146,7 @@ export function createView(host:HTMLElement, fx:HTMLElement, predict?:(a:Actor, 
       if(first && actor.id===s.self) follow=actor.z
     }
     if(s.winner && !champion) {
-      const winner=s.actors.find(a=>a.action==='cheer')
+      const winner=s.actors.find(a=>a.id===s.self&&a.action==='cheer')??s.actors.find(a=>a.action==='cheer')
       champion=cast.get(winner?.id ?? s.self)
       finishAt=now
       shake=0
@@ -202,14 +202,14 @@ export function createView(host:HTMLElement, fx:HTMLElement, predict?:(a:Actor, 
     for(const p of cast.values()) {
       const {root}=p.person
       const a=p===self ? local : p.actor
-      const win=p===champion, lose=!!champion && a.action==='lose'
+      const win=!!champion&&a.action==='cheer', lose=!!champion && a.action==='lose'
       const speed=p===self?localK:k
       root.position.x+=(a.x-root.position.x)*speed
       root.position.z+=(a.z-root.position.z)*speed
       const delta=(win||lose ? Math.PI/2-.12 : a.yaw)-root.rotation.y
       root.rotation.y+=Math.atan2(Math.sin(delta),Math.cos(delta))*(win||lose?1-Math.exp(-dt*7):speed)
       // Leave room for the silhouette of the winner even in a crowded aisle.
-      const occludes=champion && !win && zoom>.42 && Math.abs(a.z-champion.actor.z)<.8
+      const occludes=champion && p!==champion && zoom>.42 && Math.abs(a.z-champion.actor.z)<.8
       root.visible=!occludes && Math.abs(root.position.z-z)<camera.right+.83
       if(root.visible){
         const pose=win?'win':lose?'lose':a.action

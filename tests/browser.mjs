@@ -71,6 +71,7 @@ try {
   if(!privateOnly) await checkPractice(desktop)
 
   await desktop.click('#friend')
+  if(await desktop.locator('#duel').count())await desktop.click('#duel')
   await see(desktop,'#url')
   const link=await desktop.inputValue('#url')
   assert.ok(link.includes('?room='))

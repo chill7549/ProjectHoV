@@ -1,17 +1,26 @@
-import { Match, type Role } from '../src/simulation.ts'
+import { Match, type Role, type SeatRole } from '../src/simulation.ts'
 const other = (role: Role): Role => role === 'hero' ? 'villain' : 'hero'
 
 // Human seat ownership stays on the server. A snapshot has only the viewer's identity.
 export class Train {
-  private seats = new Map<string, Role>()
+  private seats = new Map<string, SeatRole>()
   private votes = new Set<string>()
   private match = new Match()
   private round = 0
 
+  readonly capacity:number
+  constructor(capacity=2){this.capacity=capacity}
+
   enter(id: string) {
-    if (this.seats.size >= 2 || this.seats.has(id)) return false
+    if (this.seats.size >= this.capacity || this.seats.has(id)) return false
+    if(this.capacity===3){
+      const available=(['hero','villain','partner'] as SeatRole[]).filter(r=>![...this.seats.values()].includes(r))
+      this.seats.set(id,available[Math.floor(Math.random()*available.length)])
+      this.start()
+      return true
+    }
     const taken = this.seats.values().next().value
-    this.seats.set(id, taken ? other(taken) : Math.random() < .5 ? 'hero' : 'villain')
+    this.seats.set(id, taken ? other(taken as Role) : Math.random() < .5 ? 'hero' : 'villain')
     this.start()
     return true
   }
@@ -26,17 +35,17 @@ export class Train {
 
   private start() {
     this.round++
-    this.match = new Match()
+    this.match = new Match(this.capacity===3)
     this.votes.clear()
     const [first] = this.seats.values()
-    if (this.seats.size === 1) this.match.setBot(other(first), true)
+    if (this.capacity===2&&this.seats.size === 1) this.match.setBot(other(first as Role), true)
   }
 
   replay(id: string) {
     if (!this.seats.has(id) || !this.frame(id).winner) return
     this.votes.add(id)
     if (this.votes.size === this.seats.size) {
-      for (const [key, role] of this.seats) this.seats.set(key,other(role))
+      for (const [key, role] of this.seats) this.seats.set(key,this.capacity===3?({hero:'villain',villain:'partner',partner:'hero'} as const)[role]:other(role as Role))
       this.start()
     }
   }

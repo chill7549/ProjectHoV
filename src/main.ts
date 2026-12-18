@@ -164,7 +164,7 @@ async function solo(role:Role) {
   soloTimer=window.setInterval(step,40)
   step()
 }
-function invitation() {
+function invitation(count=1,capacity=2) {
   if(!room)return
   stop()
   clearEnding()
@@ -177,11 +177,11 @@ function invitation() {
   url.searchParams.delete('ride')
   url.searchParams.set('room',room.roomId)
   const local=['127.0.0.1','localhost','[::1]'].includes(location.hostname)
-  dialog('친구 초대',`<p>아래 링크를 친구에게 보내세요. 두 명이 탑승하면 자동으로 대결이 시작됩니다.</p>
+  dialog('친구 초대',`<p>${capacity===3?'아래 링크를 친구 두 명에게 보내세요. 세 명이 모이면 시작합니다. 빌런 둘은 체력을 공유하고 소동 5회를 함께 달성해야 합니다.':'아래 링크를 친구에게 보내세요. 두 명이 탑승하면 자동으로 대결이 시작됩니다.'}</p>
   <input id="url" readonly aria-label="초대 링크">
   <button id="copy" class="ticket main"><i data-icon="copy"></i>초대 링크 복사</button>
   <small>${local?'현재 로컬 주소예요. 같은 컴퓨터의 새 탭에서 테스트할 수 있어요.':'초대 링크는 이 방을 열어 둔 동안 유효합니다.'}</small>
-  <div class="wait">친구 탑승 대기 중</div>`,menu)
+  <div class="wait">친구 탑승 대기 중 · ${count} / ${capacity}</div>`,menu)
   const field=$('url') as HTMLInputElement
   field.value=url.href
   field.onclick=()=>field.select()
@@ -191,7 +191,7 @@ function invitation() {
     if($('copy'))$('copy').textContent='복사 완료!'
   }
 }
-async function online(mode:'quick'|'friends'|'join', code='') {
+async function online(mode:'quick'|'friends'|'trio'|'join', code='') {
   if (!import.meta.env.VITE_GAME_SERVER && location.hostname.endsWith('.github.io')) {
     fail('아직 대전 서버가 연결되지 않았어요. 혼자 연습은 지금 바로 이용할 수 있습니다.')
     return
@@ -204,7 +204,7 @@ async function online(mode:'quick'|'friends'|'join', code='') {
     if(import.meta.env.MODE==='worker'||import.meta.env.VITE_GAME_SERVER){
       room=connect(import.meta.env.VITE_GAME_SERVER||location.origin,mode,code,
         s=>{if(session===id)receive(s)},
-        ()=>{if(session===id)invitation()},
+        (n,max)=>{if(session===id)invitation(n,max)},
         joined=>{
           if(session!==id)return
           fail(joined?'열차 연결이 끊겼어요. 다시 탑승해 주세요.':mode==='join'?
@@ -230,7 +230,12 @@ async function online(mode:'quick'|'friends'|'join', code='') {
     else fail('대전 서버에 연결할 수 없어요. 혼자 연습은 서버 연결 없이도 가능합니다.')
   }
 }
-$('friend').onclick=()=>online('friends')
+$('friend').onclick=()=>{
+  if(import.meta.env.MODE!=='worker'&&!import.meta.env.VITE_GAME_SERVER&&!location.hostname.endsWith('.github.io'))return void online('friends')
+  dialog('친구 초대','<p>함께 탈 인원을 선택하세요. 나도 포함한 인원이에요.</p><button id="trio" class="ticket main">3인전 · 히어로 1 vs 빌런 2</button><button id="duel" class="ticket dark">2인전 · 히어로 1 vs 빌런 1</button>')
+  $('trio').onclick=()=>online('trio')
+  $('duel').onclick=()=>online('friends')
+}
 $('quick').onclick=()=>online('quick')
 function toast(text:string,kind:string){
   clearTimeout(toastTimer)
@@ -255,7 +260,7 @@ function intro(s:Frame){
   $('notice').hidden=true
   const banner=$('intro')
   banner.hidden=false
-  banner.querySelector('b')!.textContent=(s.humans===2?'1 대 1 대결  ·  ':'')+(hero?'당신은 히어로!':'당신은 단소빌런!')
+  banner.querySelector('b')!.textContent=(s.humans===3?'1 대 2 팀전  ·  ':s.humans===2?'1 대 1 대결  ·  ':'')+(hero?'당신은 히어로!':'당신은 단소빌런!')
   banner.querySelector('span')!.textContent=hero?'목격담으로 추적하고 진짜 빌런만 두 번 때리세요.':'단소 시비를 걸고 3초간 멈춰서 버티세요.'
   clearTimeout(introTimer)
   introTimer=window.setTimeout(()=>{banner.hidden=true},3150)
@@ -310,8 +315,8 @@ function receive(s:Frame){
     $('health').ariaLabel='체력 '+s.hp
   }
   if(prev?.humans!==s.humans){
-    $('connection').textContent=practice?'봇 연습':s.humans===2?'실시간 대전':'봇과 연습 중 · 상대 찾는 중'
-    $('connection').classList.toggle('live',s.humans===2)
+    $('connection').textContent=practice?'봇 연습':s.humans===3?'3인전 · '+(s.role==='hero'?'히어로':'팀 체력 공유'):s.humans===2?'실시간 대전':'봇과 연습 중 · 상대 찾는 중'
+    $('connection').classList.toggle('live',s.humans>=2)
   }
   const time=Math.ceil(s.remaining)
   label($('timer'),'0'+Math.floor(time/60)+':'+String(time%60).padStart(2,'0'))
@@ -340,7 +345,7 @@ function receive(s:Frame){
   if(s.winner){
     if(!prev?.winner)finish(s)
     if(!practice){
-      label($('again'),s.voted?'상대 수락 대기 중':s.votes?'다시 대전 수락':'역할 바꿔 한 판 더')
+      label($('again'),s.humans===3?(s.voted?'재대결 대기 ':'재대결 동의 ')+s.votes+'/3':s.voted?'상대 수락 대기 중':s.votes?'다시 대전 수락':'역할 바꿔 한 판 더')
       ;($('again') as HTMLButtonElement).disabled=s.voted
     }
   }
