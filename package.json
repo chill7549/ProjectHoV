@@ -1,0 +1,33 @@
+{
+  "name": "project-hov",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "node": ">=24" },
+  "type": "module",
+  "scripts": {
+    "dev": "node server/index.ts --dev",
+    "start": "node server/index.ts",
+    "build": "tsc --noEmit && vite build --base=./",
+    "share": "node server/share.mjs",
+    "test": "node --test tests/*.test.ts",
+    "check:browser": "node tests/browser.mjs"
+  },
+  "dependencies": {
+    "@colyseus/core": "0.18.30",
+    "@colyseus/sdk": "0.18.10",
+    "@colyseus/ws-transport": "0.18.5",
+    "@fontsource/black-han-sans": "^5.2.5",
+    "@fontsource/noto-sans-kr": "^5.2.5",
+    "express": "^5.1.0",
+    "lucide": "^0.561.0",
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.10.0",
+    "@types/three": "^0.185.0",
+    "playwright-core": "1.58.2",
+    "typescript": "5.9.3",
+    "vite": "7.3.1"
+  }
+}

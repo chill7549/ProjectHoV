@@ -1,0 +1,43 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Train } from '../server/train.ts'
+
+test('a waiting passenger practises until the other player joins, then starts a fresh duel', () => {
+  const train = new Train()
+  train.enter('a')
+  train.step(1)
+  assert.equal(train.frame('a').humans, 1)
+  const original = train.frame('a')
+  train.enter('b')
+  const a = train.frame('a')
+  const b = train.frame('b')
+  assert.equal(a.humans, 2)
+  assert.notEqual(a.role, b.role)
+  assert.notEqual(a.round, original.round)
+  assert.equal(a.time, 0)
+  assert.deepEqual(a.actors,b.actors)
+  assert.notEqual(a.self,b.self)
+  assert.equal(train.enter('c'),false)
+  train.leave('b')
+  assert.equal(train.frame('a').humans,1)
+  assert.equal(train.frame('a').role,a.role)
+})
+
+test('two votes are required to replay a finished duel, with roles swapped', () => {
+  const t = new Train()
+  t.enter('a')
+  t.enter('b')
+  const start = t.frame('a')
+  t.replay('a')
+  t.replay('b')
+  assert.equal(start.round,t.frame('a').round)
+  for (let i=0;i<2000;i++) t.step(.05)
+  assert.equal(t.frame('a').winner,'hero')
+  t.replay('a')
+  assert.equal(t.frame('a').winner,'hero')
+  assert.equal(t.frame('a').voted,true)
+  t.replay('b')
+  assert.notEqual(t.frame('a').round,start.round)
+  assert.notEqual(t.frame('a').role,start.role)
+  assert.equal(t.frame('a').winner,null)
+})
