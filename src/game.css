@@ -96,3 +96,31 @@ kbd{padding:3px 5px;font:700 13px/1 Arial;border:1px solid currentColor;border-b
  #intro{bottom:17%}
 }
 @media(max-width:550px) and (orientation:landscape){.stop,#play:not([hidden])~#tools #full{display:none}}
+
+#ending{position:absolute;inset:0;pointer-events:none;background:linear-gradient(#070f29aa,transparent 25%,transparent 66%,#050d21d4);text-align:center;--accent:var(--yellow)}
+#ending[data-result=lose]{--accent:#ff8e70}
+.verdict,#next{position:absolute;left:50%;translate:-50% 0;white-space:nowrap;display:grid;justify-items:center}
+.verdict{top:max(3.6%,env(safe-area-inset-top));gap:9px;animation:verdict .46s cubic-bezier(.17,.79,.25,1.3) both}
+.ribbon{position:relative;transform:skew(-12deg) rotate(-3deg);background:var(--accent);border:3px solid var(--ink);box-shadow:0 5px var(--ink);padding:.15em .65em .01em;font:400 clamp(36px,min(8vh,10vw),80px)/1.04 var(--heading);letter-spacing:-.06em;color:var(--ink)}
+.ribbon:before,.ribbon:after{content:'';position:absolute;top:14%;height:72%;width:.11em;background:var(--accent);border:2px solid var(--ink);box-shadow:0 3px var(--ink)}
+.ribbon:before{right:calc(100% + 8px)}.ribbon:after{left:calc(100% + 8px)}
+.recap,#results{background:#0b1429ed;box-shadow:0 2px var(--ink);padding:8px 16px;border-radius:25px;font-size:clamp(13px,1.8vh,18px);color:white}
+#watching{color:var(--accent);padding-right:10px;margin-right:10px;border-right:1px solid #b3b9c66e}
+#next{bottom:max(5%,env(safe-area-inset-bottom));gap:13px;animation:appear .28s ease-out}
+#results{color:#e2edff;font-size:clamp(12px,1.6vh,16px)}
+#next nav{display:flex;gap:10px;pointer-events:auto}
+#next .ticket{justify-content:center;padding:.83em 1.15em .67em;font-size:clamp(15px,3.64vw,20px)}
+#next .main{min-width:9em}
+@keyframes verdict{0%{scale:.7;opacity:0}100%{scale:1;opacity:1}}
+@media(max-width:660px) and (orientation:portrait){
+ .verdict{top:max(10%,calc(env(safe-area-inset-top) + 58px))}
+ #next{bottom:max(7%,calc(env(safe-area-inset-bottom) + 8px))}
+ #next nav{gap:5px}#next .ticket{padding-inline:.65em;font-size:clamp(13px,4vw,18px)}
+ #next .main{min-width:0}.recap{font-size:12px;padding:7px 11px}
+}
+@media(max-height:530px){
+ .ribbon{font-size:28px;border-width:2px;box-shadow:0 3px var(--ink)}
+ .verdict{top:2%;gap:5px}#next{bottom:4%;gap:5px}
+ #next .ticket{font-size:14px;padding:.65em 1em .5em}
+ .recap,#results{font-size:11px;padding:4px 10px}
+}

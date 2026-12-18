@@ -1,0 +1,16 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "project-hov",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./worker-dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/play/*", "/health"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "TRAINS", "class_name": "Subway" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Subway"] }]
+}

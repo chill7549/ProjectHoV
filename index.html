@@ -51,6 +51,20 @@
         <button id="attack"><i data-icon="attack"></i><span>공격</span><kbd>Space</kbd><small></small></button>
       </div>
     </div>
+    <section id="ending" hidden aria-label="대결 결과">
+      <div class="verdict" role="status">
+        <div class="ribbon"><span id="outcome"></span></div>
+        <div class="recap"><b id="watching"></b><span id="why"></span></div>
+      </div>
+      <div id="next" hidden>
+        <div id="results"></div>
+        <nav aria-label="다음 대결">
+          <button id="return" class="ticket dark">처음으로</button>
+          <button id="change" class="ticket light">역할 변경</button>
+          <button id="again" class="ticket main">다시 대전</button>
+        </nav>
+      </div>
+    </section>
   </section>
   <div id="tools">
     <button id="audio" aria-label="소리 끄기" title="소리 끄기"><i data-icon="sound"></i></button>

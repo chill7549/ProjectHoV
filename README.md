@@ -2,7 +2,7 @@
 
 서울 지하철 한 칸에서 승객들 사이에 숨어 상대를 찾는 90초짜리 3D 대전 게임입니다. 한 열차에 플레이어 두 명과 승객 NPC 열두 명이 탑승합니다.
 
-[게임 열기](https://chill7549.github.io/ProjectHoV/) · [대전 서버를 Render에 배포](https://render.com/deploy?repo=https://github.com/chill7549/ProjectHoV)
+[Cloudflare에서 플레이](https://project-hov.gritow97.workers.dev/) · [GitHub Pages에서 플레이](https://chill7549.github.io/ProjectHoV/)
 
 ![단소를 들고 있는 빌런과 지하철 승객들](public/cover.png)
 
@@ -11,6 +11,7 @@
 - **바로 탑승**을 누르면 상대를 기다리는 동안 봇과 연습합니다. 다른 플레이어가 도착하면 새 대결이 시작됩니다.
 - **친구 초대**로 전용 방을 만들고 복사한 링크를 한 명에게 보내세요. 두 명이 들어오면 자동으로 시작합니다.
 - **혼자 연습**은 대전 서버에 연결하지 않고 브라우저에서 실행됩니다. 역할을 직접 고를 수 있습니다.
+- **대결이 끝나면** 두 화면 모두 승자에게 줌인합니다. 패자는 승자를 관전하고, 양쪽에서 재대결에 동의하면 역할을 바꿔 새 판을 시작합니다.
 
 히어로는 목격담을 듣고 빌런을 찾아 소동 3회를 막습니다. 단소빌런은 제자리에서 3초 동안 시비를 걸어야 소동 점수를 얻습니다. 두 역할 모두 상대를 두 번 맞히면 이깁니다. 빨간 표식이 있는 가장 가까운 승객이 공격 대상입니다. NPC도 비슷한 차림으로 단소를 내밀며, NPC를 두 번 때리면 강제 하차합니다.
 
@@ -33,12 +34,13 @@ npm run dev
 
 배포용 빌드는 `npm run build`로 만들고 `npm start`로 실행합니다. 서버가 정적 게임 파일과 Colyseus WebSocket을 한 포트에서 제공합니다. 기본 주소는 루프백이며 환경 변수 `HOST`와 `PORT`로 변경할 수 있습니다.
 
-## GitHub Pages와 별도 서버
+## Cloudflare Workers와 GitHub Pages
 
-1. 위 Render 배포 링크에서 무료 웹 서비스 한 개를 배포합니다. 서비스는 `render.yaml`을 사용합니다. 게임은 메모리에 방을 유지하므로 인스턴스는 하나만 사용하세요.
-2. 발급된 서비스의 HTTPS 주소에서 메인 화면을 열어 확인합니다. `/health` 경로는 준비 상태를 반환합니다. 무료 인스턴스는 한동안 이용하지 않으면 다시 깨어나는 데 시간이 걸릴 수 있습니다.
-3. GitHub 저장소의 Settings → Secrets and variables → Actions → Variables에서 `VITE_GAME_SERVER`에 Render 서비스의 HTTPS 주소를 넣습니다. 이 값은 빌드에 포함되므로 비밀번호나 초대 키를 넣지 마세요.
-4. Settings → Pages에서 GitHub Actions를 선택하고 Actions → Publish game → Run workflow를 실행합니다. 이후 main 브랜치에 변경 사항을 푸시할 때마다 자동 배포됩니다. 서버 주소가 비어 있으면 Pages에서는 혼자 연습만 가능합니다.
+Cloudflare가 게임 파일과 실시간 대전 서버를 함께 제공합니다. 초대 방은 각자 별도 Durable Object에서 실행되고 빠른 대전은 같은 로비에서 두 명씩 매칭합니다. 승패와 공격은 서버가 판정하며, 브라우저는 조작 직후 자신의 이동만 미리 표시합니다. 초대 대기와 결과 화면에서는 상태 전송을 멈춥니다. 10분간 대기한 방은 닫히고 서버 재배포 시 진행 중인 판이 끊길 수 있습니다.
+
+1. `npm run dev:worker`로 로컬 Workers 환경을 실행합니다. `npx wrangler login` 후 `npm run deploy`로 게임과 서버를 함께 배포합니다. 배포 후 `/health`에서 준비 상태를 확인합니다.
+2. GitHub 저장소의 Settings → Secrets and variables → Actions → Variables에서 `VITE_GAME_SERVER`에 Worker의 공개 HTTPS 주소를 넣습니다. 이 값은 빌드에 포함되므로 비밀번호나 초대 키를 넣지 마세요. 다른 계정으로 포크할 경우 `worker/index.ts`의 허용된 GitHub Pages 출처도 변경합니다.
+3. Settings → Pages에서 GitHub Actions를 선택하고 Actions → Publish game → Run workflow를 실행합니다. 이후 main 브랜치에 푸시하면 Pages가 자동 배포됩니다. 서버 주소가 비어 있으면 Pages에서는 혼자 연습만 가능합니다.
 
 ## 테스트
 

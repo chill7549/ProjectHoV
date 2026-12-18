@@ -3,8 +3,10 @@ import './game.css'
 import { TrainFront, ArrowRight, ChevronsRight, UsersRound, Bot, CircleHelp, Volume2, VolumeX, Maximize, Minimize, LogOut, X, Timer, Smartphone, Zap, Crosshair, Heart, ShieldCheck, Drama, Copy, Ticket, createElement } from 'lucide'
 import { Sound } from './sound'
 import { controls } from './controls'
-import { Match, type Role, type Snapshot } from './simulation'
-import type { Room } from '@colyseus/sdk'
+import { Match, type Role } from './simulation'
+import { Walker } from './prediction'
+import { connect, type RoomLink } from './socket'
+import type { Frame } from './wire'
 import type { createView } from './view'
 
 const $ = (id:string) => document.getElementById(id)!
@@ -17,18 +19,21 @@ iconize()
 const sound = new Sound()
 let audible = localStorage.getItem('hov-muted')!=='1'
 let view: ReturnType<typeof createView> | undefined
-let room:Room|undefined, practice:Match|undefined
-type Frame = Snapshot & {round:number,humans:number,votes:number,voted:boolean}
+let room:RoomLink|undefined, practice:Match|undefined
+const walker=new Walker()
+let endingTimer=0
 let frame:Frame|undefined
 let session=0, soloTimer=0, introTimer=0, toastTimer=0, lastEvent=0
 let onClose:() => void
 const active = () => !!frame&&!frame.winner&&!panel.open
 const stop=controls((x,z)=>{
   if(!frame||frame.winner)return
+  walker.move(x,z,performance.now())
   if(practice)practice.input(frame.role,x,z)
   else room?.send('move',[x,z])
 },key=>{
-  if(!frame)return
+  if(!frame||frame.winner)return
+  if(key==='blend'||key==='skill'&&frame.role==='villain'&&frame.skillCd<=0)walker.move(0,0,performance.now())
   if(practice)practice.act(frame.role,key)
   else room?.send('action',key)
 },active)
@@ -91,9 +96,16 @@ function pickRole() {
   $('hero').onclick=()=>solo('hero')
   $('villain').onclick=()=>solo('villain')
 }
+function clearEnding(){
+  clearTimeout(endingTimer)
+  $('ending').hidden=$('next').hidden=true
+  $('hud').hidden=false
+  walker.reset()
+}
 function menu() {
   session++
   stop()
+  clearEnding()
   const previous=room
   room=undefined
   if(previous)void previous.leave()
@@ -124,7 +136,7 @@ window.addEventListener('keydown',e=>{if(e.key==='Escape'&&active())$('exit').cl
 async function loadView() {
   if(!view) {
     const module=await import('./view')
-    view??=module.createView($('world'),$('effects'))
+    view??=module.createView($('world'),$('effects'),(a,now)=>walker.draw(a,now))
   }
 }
 function fail(msg:string) {
@@ -155,9 +167,12 @@ async function solo(role:Role) {
 function invitation() {
   if(!room)return
   stop()
+  clearEnding()
   view?.reset()
   sound.train(false)
   frame=undefined
+  $('play').hidden=$('exit').hidden=true
+  $('home').hidden=false
   const url=new URL(location.href)
   url.searchParams.delete('ride')
   url.searchParams.set('room',room.roomId)
@@ -186,6 +201,17 @@ async function online(mode:'quick'|'friends'|'join', code='') {
   try{
     await loadView()
     if(session!==id)return
+    if(import.meta.env.MODE==='worker'||import.meta.env.VITE_GAME_SERVER){
+      room=connect(import.meta.env.VITE_GAME_SERVER||location.origin,mode,code,
+        s=>{if(session===id)receive(s)},
+        ()=>{if(session===id)invitation()},
+        joined=>{
+          if(session!==id)return
+          fail(joined?'열차 연결이 끊겼어요. 다시 탑승해 주세요.':mode==='join'?
+            '이미 출발했거나 만료된 초대 링크예요. 친구에게 새 링크를 받아 주세요.':'대전 서버에 연결할 수 없어요. 잠시 후 다시 시도해 주세요.')
+        })
+      return
+    }
     const {ColyseusSDK}=await import('@colyseus/sdk')
     const client = new ColyseusSDK(import.meta.env.VITE_GAME_SERVER || location.origin)
     const joined = mode==='friends'?await client.create('friends'):mode==='join'?await client.joinById(code):await client.joinOrCreate('train')
@@ -215,6 +241,8 @@ function toast(text:string,kind:string){
   toastTimer=window.setTimeout(()=>{$('notice').hidden=true},2400)
 }
 function intro(s:Frame){
+  stop()
+  clearEnding()
   view!.reset()
   panel.close()
   $('home').hidden=true
@@ -236,19 +264,33 @@ function intro(s:Frame){
   lastEvent=s.events.at(-1)?.id??0
 }
 function finish(s:Frame){
+  stop()
+  panel.close()
+  $('hud').hidden=$('exit').hidden=true
+  $('ending').hidden=false
+  const won=s.role===s.winner
+  const champion=s.winner==='hero'?'히어로':'단소빌런'
+  $('ending').dataset.result=won?'win':'lose'
+  $('outcome').textContent=won?'승리!':'패배!'
+  $('watching').hidden=won
+  $('watching').textContent=champion+' 관전 중'
+  $('why').textContent=s.reason
   sound.train(false)
-  sound.play(s.role===s.winner?'win':'lose')
-  dialog(s.role===s.winner?'승리!':'패배!',`<p id="why"></p><small id="results"></small><button id="again" class="ticket main">${practice?'다시 연습':'역할 바꿔 한 판 더'}</button>
-  ${practice?'<button class="ticket dark" id="change">다른 역할로 연습</button>':''}
-  <button class="textaction" id="back">처음으로</button>`,menu)
-  $('why').textContent=(s.winner==='hero'?'히어로':'단소빌런')+' 승리 · '+s.reason
-  $('results').textContent='소동 '+s.score+'회   /   내 민원 '+s.complaints+'회   /   남은 체력 '+s.hp
-  $('back').onclick=menu
+  sound.play(won?'win':'lose')
+  $('results').textContent='소동 '+s.score+'회　·　내 민원 '+s.complaints+'회　·　남은 체력 '+s.hp
+  $('return').onclick=menu
+  $('change').hidden=!practice
+  ;($('again') as HTMLButtonElement).disabled=false
+  $('again').textContent=practice?'다시 연습':'역할 바꿔 한 판 더'
   $('again').onclick=()=>{
     if(practice)void solo(s.role)
     else room?.send('again')
   }
   if(practice)$('change').onclick=()=>solo(s.role==='hero'?'villain':'hero')
+  endingTimer=window.setTimeout(()=>{$('next').hidden=false},2100)
+}
+function label(el:Element,value:string){
+  if(el.textContent!==value)el.textContent=value
 }
 function receive(s:Frame){
   const fresh=!frame||frame.round!==s.round
@@ -258,6 +300,7 @@ function receive(s:Frame){
   frame=s
   view!.accept(s)
   const me=s.actors.find(a=>a.id===s.self)!
+  if(!s.winner)walker.update(me,performance.now())
   if(prev?.hp!==s.hp){
     $('health').replaceChildren(...[1,2].map(i=>{
       const svg=createElement(Heart)
@@ -271,14 +314,14 @@ function receive(s:Frame){
     $('connection').classList.toggle('live',s.humans===2)
   }
   const time=Math.ceil(s.remaining)
-  $('timer').textContent='0'+Math.floor(time/60)+':'+String(time%60).padStart(2,'0')
-  $('stop').textContent=(s.doors?'정차 · ':'다음 역 ')+['역삼','선릉','삼성'][Math.min(2,Math.max(0,Math.floor((s.time-(s.doors?5:0))/30)))]
-  $('points').textContent=s.score+' / '+s.goal
-  $('fouls').textContent='민원 '+s.complaints+'/2'
+  label($('timer'),'0'+Math.floor(time/60)+':'+String(time%60).padStart(2,'0'))
+  label($('stop'),(s.doors?'정차 · ':'다음 역 ')+['역삼','선릉','삼성'][Math.min(2,Math.max(0,Math.floor((s.time-(s.doors?5:0))/30)))])
+  label($('points'),s.score+' / '+s.goal)
+  label($('fouls'),'민원 '+s.complaints+'/2')
   $('blend').classList.toggle('active',me.action==='phone')
   for(const [action,seconds] of [['attack',s.attackCd],['skill',s.skillCd]] as const) {
     $(action).classList.toggle('lock',seconds>.05)
-    $(action).querySelector('small')!.textContent=seconds>.05?Math.ceil(seconds)+'초':''
+    label($(action).querySelector('small')!,seconds>.05?Math.ceil(seconds)+'초':'')
   }
   for(const event of s.events){
     if(event.id<=lastEvent)continue
@@ -296,8 +339,8 @@ function receive(s:Frame){
   })
   if(s.winner){
     if(!prev?.winner)finish(s)
-    if(!practice&&$('again')){
-      $('again').textContent=s.voted?'상대 수락 대기 중':s.votes?'다시 대전 수락':'역할 바꿔 한 판 더'
+    if(!practice){
+      label($('again'),s.voted?'상대 수락 대기 중':s.votes?'다시 대전 수락':'역할 바꿔 한 판 더')
       ;($('again') as HTMLButtonElement).disabled=s.voted
     }
   }

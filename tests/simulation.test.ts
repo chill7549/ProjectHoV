@@ -189,6 +189,9 @@ for (const attacker of ['hero', 'villain'] as const) {
     approach(game, attacker, id)
     game.act(attacker, 'attack')
     assert.equal(game.view(defender).winner, attacker)
+    assert.equal(self(game.view(attacker)).action, 'cheer')
+    assert.equal(self(game.view(defender)).action, 'lose')
+    assert.deepEqual(game.view(attacker).actors, game.view(defender).actors)
   })
 
   test(attacker + ' is locked out for four seconds and loses on a second civilian hit', () => {

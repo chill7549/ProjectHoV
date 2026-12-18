@@ -1,7 +1,8 @@
 export type Role = 'hero' | 'villain'
-type Action = 'idle' | 'walk' | 'phone' | 'flute' | 'punch' | 'strike' | 'hurt' | 'sit' | 'cheer'
+export const actions = ['idle','walk','phone','flute','punch','strike','hurt','sit','cheer','lose'] as const
+type Action = typeof actions[number]
 type Point = { x: number, z: number }
-type Passenger = Point & { id: number, style: number, yaw: number, action: Action, progress: number }
+export type Passenger = Point & { id: number, style: number, yaw: number, action: Action, progress: number }
 type Notice = { id: number, text: string, kind: 'notice' | 'hit' | 'miss' | 'score' | 'info' }
 export type Snapshot = {
   time: number, remaining: number, doors: number, score: number, goal: number,
@@ -10,6 +11,7 @@ export type Snapshot = {
 }
 
 const ROUND = 90
+export const WALK_SPEED = 3.15
 const GOAL = 3
 const REACH = 1.35
 const EPS = 1e-8
@@ -143,6 +145,7 @@ export class Match {
     this.winner = winner
     this.reason = reason
     this.players[winner].actor.pose('cheer', this.time)
+    this.players[opposite(winner)].actor.pose('lose', this.time)
     this.notify(reason, 'notice')
   }
 
@@ -280,7 +283,7 @@ export class Match {
       a.pose('idle', this.time)
     }
     if (p.bot && this.time >= p.thinkAt && !a.duration) this.think(role)
-    const speed = p.bot ? 2.15 : 3.15 * Math.min(1, Math.hypot(p.dx, p.dz))
+    const speed = p.bot ? 2.15 : WALK_SPEED * Math.min(1, Math.hypot(p.dx, p.dz))
     if (!a.duration && !this.winner) a.move(p.dx, p.dz, speed, dt, this.time)
   }
 

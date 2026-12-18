@@ -7,10 +7,10 @@ export function controls(move:(x:number,z:number)=>void, act:(key:Action)=>void,
   let lastSent = 0
   let pending: ReturnType<typeof setTimeout> | undefined
   const actions: Record<string,Action> = {KeyE:'skill',KeyQ:'blend',Space:'attack'}
-  function send(x:number,z:number) {
+  function send(x:number,z:number,analog=false) {
     clearTimeout(pending)
-    const wait = 52 - (performance.now()-lastSent)
-    if(wait > 0 && (x||z)){
+    const wait = 34 - (performance.now()-lastSent)
+    if(analog && wait > 0){
       pending=setTimeout(()=>send(x,z),wait)
       return
     }
@@ -58,10 +58,10 @@ export function controls(move:(x:number,z:number)=>void, act:(key:Action)=>void,
     const distance=Math.hypot(dx,dy)
     const f=Math.min(1,box.width*.35/(distance||1))
     stick.style.transform='translate('+dx*f+'px,'+dy*f+'px)'
-    if(distance<7)send(0,0)
+    if(distance<7)send(0,0,e.type==='pointermove')
     else {
       const speed=distance<box.width*.27?.33:1
-      send(speed*dy/distance,-speed*dx/distance)
+      send(speed*dy/distance,-speed*dx/distance,e.type==='pointermove')
     }
   }
   pad.onpointerdown=e=>{

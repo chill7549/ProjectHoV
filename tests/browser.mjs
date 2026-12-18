@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 
 const url = process.env.GAME_URL || 'http://127.0.0.1:2567/'
+const privateOnly = process.env.PRIVATE_ONLY === '1'
 const browser = await chromium.launch({
   channel: process.env.CHROME_CHANNEL || 'chrome',
   args: ['--enable-unsafe-swiftshader','--use-angle=swiftshader']
@@ -16,9 +17,7 @@ const watch = page => {
 const see = async(page, selector) => page.locator(selector).waitFor({state:'visible'})
 const read = (page,selector) => page.locator(selector).textContent()
 
-try {
-  const desktop=watch(await browser.newPage({viewport:{width:1120,height:720}}))
-  await desktop.goto(url)
+async function checkPractice(desktop) {
   await desktop.click('#how')
   await desktop.click('#ok')
   await desktop.click('#audio')
@@ -41,6 +40,35 @@ try {
   await desktop.click('#homeBtn')
   await see(desktop,'#home')
   console.log('PASS practice, help, audio, movement, disguise, skill, attack, exit')
+}
+
+async function checkEnding(page,won) {
+  const ending=page.locator('#ending:not([hidden])')
+  await ending.waitFor({state:'visible'})
+  const again=ending.locator('#again')
+  assert.equal(await again.isVisible(),false,'경기 종료 연출 중에는 재대결 버튼이 숨겨져야 합니다')
+  assert.equal(await page.locator('#hud').isHidden(),true)
+  assert.equal(await page.locator('#panel').isHidden(),true)
+  await see(page,'#world canvas')
+  await see(page,'#ending #outcome')
+  assert.equal(await read(page,'#ending #outcome'),won?'승리!':'패배!')
+  const watching=ending.locator('#watching')
+  if(won) assert.equal(await watching.isHidden(),true)
+  else {
+    await watching.waitFor({state:'visible'})
+    assert.equal(await watching.textContent(),'단소빌런 관전 중')
+  }
+  await see(page,'#ending #why')
+  assert.ok((await read(page,'#ending #why')).trim(),'승리 이유가 표시되어야 합니다')
+  await again.waitFor({state:'visible'})
+  if(process.env.END_SCREEN)await page.screenshot({path:'.local/'+(won?'victory':'watch')+'.png'})
+}
+
+try {
+  const desktop=watch(await browser.newPage({viewport:{width:1120,height:720}}))
+  await desktop.goto(url)
+  await desktop.waitForFunction(()=>typeof document.getElementById('friend')?.onclick==='function')
+  if(!privateOnly) await checkPractice(desktop)
 
   await desktop.click('#friend')
   await see(desktop,'#url')
@@ -65,31 +93,34 @@ try {
       for(const page of [phone,desktop])await page.waitForFunction(n=>document.querySelector('#points').textContent.startsWith(n+' /'),i)
     }
   }
-  for(const page of [phone,desktop])await see(page,'#again')
-  assert.equal(await read(villain,'#caption'),'승리!')
-  assert.equal(await read(villain===phone?desktop:phone,'#caption'),'패배!')
+  await Promise.all([desktop,phone].map(page=>checkEnding(page,page===villain)))
   await desktop.click('#again')
   await phone.click('#again')
   for(const [i,page] of [desktop,phone].entries()){
     await see(page,'#play[data-role='+roles[1-i]+']')
+    await see(page,'#hud')
+    assert.equal(await page.locator('#ending').isHidden(),true)
     assert.equal(await read(page,'#points'),'0 / 3')
   }
-  console.log('PASS touch controls, synchronized 3-point win, rematch and role swap')
+  console.log('PASS touch controls, synchronized 3-point win, spectator ending, delayed rematch and role swap')
   await phone.close()
   await see(desktop,'#url')
   await desktop.click('#close')
-  await desktop.click('#quick')
-  await see(desktop,'#play canvas')
-  await desktop.waitForFunction(()=>document.querySelector('#connection').textContent.includes('상대 찾는 중'))
-  const next=watch(await browser.newPage({viewport:{width:840,height:450}}))
-  await next.goto(url)
-  await next.click('#quick')
-  await see(next,'#connection.live')
-  await see(desktop,'#connection.live')
-  await next.close()
-  await desktop.waitForFunction(()=>document.querySelector('#connection').textContent.includes('상대 찾는 중'))
+  if(!privateOnly){
+    await desktop.click('#quick')
+    await see(desktop,'#play canvas')
+    await desktop.waitForFunction(()=>document.querySelector('#connection').textContent.includes('상대 찾는 중'))
+    const next=watch(await browser.newPage({viewport:{width:840,height:450}}))
+    await next.goto(url)
+    await next.click('#quick')
+    await see(next,'#connection.live')
+    await see(desktop,'#connection.live')
+    await next.close()
+    await desktop.waitForFunction(()=>document.querySelector('#connection').textContent.includes('상대 찾는 중'))
+    console.log('PASS public queue and bot takeover')
+  }
   assert.deepEqual(errors,[])
-  console.log('PASS private disconnect, public queue, bot takeover and clean browser console')
+  console.log('PASS private disconnect and clean browser console')
 }finally{
   if(errors.length)console.error(errors)
   await browser.close()

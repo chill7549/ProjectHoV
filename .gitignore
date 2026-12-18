@@ -6,3 +6,6 @@ dist/
 .local/
 *.log
 *.tsbuildinfo
+.wrangler/
+.dev.vars*
+worker-dist/

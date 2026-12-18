@@ -19,21 +19,32 @@ const outfits: Outfit[] = [
 
 const ink = 0x2b2029, gold = 0xffc04a, ivory = 0xfff7e9
 const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .84 })
+// The figures use one rigid joint per vertex. Skip the three extra bone
+// texture reads and blends that a general purpose four-weight skin needs.
+material.onBeforeCompile = shader => {
+  shader.vertexShader = shader.vertexShader
+    .replace('#include <skinbase_vertex>', 'mat4 jointMatrix = bindMatrixInverse * getBoneMatrix(skinIndex.x);')
+    .replace('#include <skinnormal_vertex>', 'objectNormal = mat3(jointMatrix) * objectNormal;')
+    .replace('#include <skinning_vertex>', 'transformed = (jointMatrix * vec4(transformed, 1.0)).xyz;')
+}
 const down = new THREE.Vector3(0, -1, 0)
 const up = new THREE.Vector3(0, 1, 0)
-const cache = new Map<string, THREE.BufferGeometry>()
+type Figure = { body: THREE.BufferGeometry, flute: THREE.BufferGeometry, phone: THREE.BufferGeometry }
+const cache = new Map<number, Figure>()
 const sphere = new THREE.SphereGeometry(1, 12, 8)
+const smallSphere = new THREE.SphereGeometry(1, 8, 5)
 const cube = new THREE.BoxGeometry()
 const rim = new THREE.TorusGeometry(1, .122, 6, 20)
 const sides = [-1, 1] as const
 
-// Bake each rigid part once per outfit. All details, including stripes, glasses,
-// fingers and facial features, use the same material and indexed draw call.
+// Bake one indexed skin per outfit, including every visible accessory.
 class Part {
   positions: number[] = []
   normals: number[] = []
   colors: number[] = []
   indices: number[] = []
+  joints: number[] = []
+  weights: number[] = []
 
   add(geometry: THREE.BufferGeometry, color: number, position: Point, size: Point, rotation: Point | THREE.Quaternion = [0, 0, 0]) {
     const q = rotation instanceof THREE.Quaternion ? rotation : new THREE.Quaternion().setFromEuler(new THREE.Euler(...rotation))
@@ -56,7 +67,7 @@ class Part {
   }
 
   oval(color: number, pos: Point, radii: Point, tilt = 0) {
-    this.add(sphere, color, pos, radii, [0, 0, tilt])
+    this.add(Math.max(...radii) <= .085 ? smallSphere : sphere, color, pos, radii, [0, 0, tilt])
   }
 
   box(color: number, pos: Point, size: Point, tilt = 0) {
@@ -95,13 +106,32 @@ class Part {
     this.add(g, color, origin, [1, 1, 1])
   }
 
-  finish() {
-    const g = new THREE.BufferGeometry()
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3))
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.normals, 3))
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3))
-    g.setIndex(this.indices)
-    return g
+  finish(bodyEnd: number, fluteEnd: number): Figure {
+    // Store the two mutually exclusive props on either side of the body.
+    // All three draw ranges share the same vertex and index buffers.
+    const index = new THREE.Uint16BufferAttribute([
+      ...this.indices.slice(bodyEnd,fluteEnd), ...this.indices.slice(0,bodyEnd), ...this.indices.slice(fluteEnd)
+    ],1)
+    const attributes = {
+      position: new THREE.Float32BufferAttribute(this.positions, 3),
+      normal: new THREE.Float32BufferAttribute(this.normals, 3),
+      color: new THREE.Float32BufferAttribute(this.colors, 3),
+      skinIndex: new THREE.Uint8BufferAttribute(this.joints, 4),
+      skinWeight: new THREE.Uint8BufferAttribute(this.weights, 4),
+    }
+    function range(start: number, count: number) {
+      const g = new THREE.BufferGeometry()
+      for (const [key,value] of Object.entries(attributes)) g.setAttribute(key,value)
+      g.setIndex(index)
+      g.setDrawRange(start,count)
+      return g
+    }
+    const fluteCount = fluteEnd-bodyEnd
+    return {
+      body: range(fluteCount,bodyEnd),
+      flute: range(0,fluteEnd),
+      phone: range(fluteCount,index.count-fluteCount),
+    }
   }
 }
 
@@ -121,20 +151,22 @@ export function createPassenger(style: number) {
   head.position.y = .68
   root.scale.setScalar(height)
 
+  const bones: THREE.Bone[] = []
+  const builder = cache.has(id) ? null : new Part()
   function part(parent: THREE.Object3D, name: string, build: (b: Part) => void) {
-    const key = id + '/' + name
-    let geo = cache.get(key)
-    if (!geo) {
-      const b = new Part()
-      build(b)
-      geo = b.finish()
-      cache.set(key, geo)
+    const bone = new THREE.Bone()
+    bone.name = name
+    if (builder && !(villain && name === 'eyes')) {
+      const start = builder.positions.length
+      build(builder)
+      for (let i = start; i < builder.positions.length; i += 3) {
+        builder.joints.push(bones.length,0,0,0)
+        builder.weights.push(1,0,0,0)
+      }
     }
-    const mesh = new THREE.Mesh(geo, material)
-    mesh.name = name
-    mesh.castShadow = true
-    parent.add(mesh)
-    return mesh
+    bones.push(bone)
+    parent.add(bone)
+    return bone
   }
 
   part(chest, 'outfit', b => {
@@ -319,7 +351,6 @@ export function createPassenger(style: number) {
       if (long) b.oval(ink,[s*.094,.017,.17],[.017,.005,.004],s*.31)
     }
   })
-  eyes.visible = !villain
   eyes.position.y = -.005
 
   const arms = sides.map(s => {
@@ -365,6 +396,7 @@ export function createPassenger(style: number) {
     return {s, thigh, shin, shoe}
   })
 
+  const bodyEnd = builder?.indices.length ?? 0
   const flute = part(chest, 'danso', b => {
     b.rod(0xd89041,[0,0,0],[0,.677,0],.023,.02)
     for (const y of [.016,.111,.356,.571,.659]) {
@@ -374,11 +406,21 @@ export function createPassenger(style: number) {
     b.rod(ink,[0,.677,0],[0,.679,0],.014)
     for (const y of [.239,.282,.325,.421,.465]) b.oval(ink,[0,y,-.022],[.009,.01,.003])
   })
+  const fluteEnd = builder?.indices.length ?? 0
   const phone = part(chest, 'phone', b => {
     b.box(0x1c263b,[0,0,0],[.112,.195,.021])
     b.box(0x81dffe,[0,0,-.012],[.099,.174,.006])
     for (const x of [-.036,-.011]) b.oval(0x697b91,[x,.074,.012],[.011,.011,.005])
   })
+  if (builder) cache.set(id, builder.finish(bodyEnd,fluteEnd))
+  const figure = cache.get(id)!
+  const mesh = new THREE.SkinnedMesh(figure.body,material)
+  // Part vertices were authored in their own joint's local space. Identity
+  // inverse bind matrices make the animated joint itself the full transform.
+  mesh.bind(new THREE.Skeleton(bones, bones.map(() => new THREE.Matrix4())), new THREE.Matrix4())
+  mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0,.96,0),1.55)
+  mesh.castShadow = true
+  root.add(mesh)
 
   // Solve a joint between fixed endpoints. The pole vector tells the knee
   // or elbow in which direction to fold. Endpoint targets remain stationary
@@ -393,7 +435,7 @@ export function createPassenger(style: number) {
     pole.addScaledVector(axis,-axis.dot(pole)).normalize()
     return joint.copy(start).addScaledVector(axis,along).addScaledVector(pole,Math.sqrt(Math.max(0,upper * upper - along * along)))
   }
-  function aim(mesh: THREE.Mesh, end: THREE.Vector3, length: number) {
+  function aim(mesh: THREE.Bone, end: THREE.Vector3, length: number) {
     axis.subVectors(end,mesh.position)
     mesh.scale.y = axis.length()/length
     mesh.quaternion.setFromUnitVectors(down,axis.normalize())
@@ -418,12 +460,20 @@ export function createPassenger(style: number) {
     const rhythm = t*5.6+.21*Math.sin(t*1.7)
     const toss = dancing ? Math.sin(rhythm) : 0
     const hurt = action === 'hurt' ? curve(p,0,.13)*(1-curve(p,.13,1)) : 0
+    const winning = action === 'win'
+    const victory = winning ? curve(p,.12,.52) : 0
+    const defeat = action === 'lose' ? curve(p,.03,.86) : 0
+    const spring = winning ? curve(p,0,.15)*(1-curve(p,.15,.29))+.6*curve(p,.58,.69)*(1-curve(p,.69,.89)) : 0
+    const flight = winning ? Math.max(0,1-((p-.432)/.215)**2) : 0
+    const pump = victory*Math.sin(t*6.2+phase)
     const windup = attacking ? curve(p,0,.24)*(1-curve(p,.24,.45)) : 0
     const hit = attacking ? curve(p,.23,.45)*(1-curve(p,.47,.85)) : 0
     const follow = attacking ? curve(p,.45,.61)*(1-curve(p,.61,1)) : 0
     const seatY = .48/height+.09
     const hipY = seated ? seatY : .762+.006*breath-.033*stride*stride-.062*hurt-.037*windup+.105*bounce
     pelvis.position.set(.008*sway+.019*stride+.045*beat+.039*toss,hipY-.032*feint-.029*Math.abs(beat)-.024*toss*toss,.048*hit+.058*feint)
+    pelvis.position.y += .169*flight-.086*spring-.206*defeat+.013*pump
+    pelvis.position.z -= .096*defeat
     chest.rotation.set(
       (seated ? -.1 : reading ? .085 : walking ? .11 : .013)+.172*hit-.113*windup-.369*hurt+.028*beat+.335*feint,
       .034*sway-.113*stride-.51*windup+.44*hit+.45*follow+.31*feint+.22*beat,
@@ -439,18 +489,29 @@ export function createPassenger(style: number) {
       head.rotation.y += .396*Math.sin(rhythm-.57)
       head.rotation.x -= .116+.084*Math.cos(2*rhythm)
     }
+    if (winning) {
+      chest.rotation.x += .16*spring-.119*victory
+      chest.rotation.z += .104*victory+.05*pump
+      head.rotation.x -= .075*victory
+      head.rotation.z -= .128*victory
+    } else if (defeat) {
+      chest.rotation.x += (.48+.027*breath)*defeat
+      head.rotation.x += (.49+.048*breath)*defeat
+      head.rotation.z -= .107*defeat
+      head.rotation.y += .087*Math.sin(6.1*t)*defeat
+    }
     if (ponytail) {
       ponytail.rotation.z = dancing ? .97*Math.sin(rhythm-.94) : .112*sway+.23*stride
       ponytail.rotation.x = dancing ? .183+.135*Math.cos(2*rhythm-.6) : .081*stride
     }
     const blink = (t+phase)%3.86
-    eyes.scale.y = 1 - .92*Math.max(hurt,1-curve(Math.abs(blink-.16),0,.082))
+    eyes.scale.y = 1 - .92*Math.max(hurt,defeat,1-curve(Math.abs(blink-.16),0,.082))
 
     for (const {s,thigh,shin,shoe} of legs) {
       const lift = walking ? Math.max(0,Math.cos(step)*s) : 0
       thigh.position.set(s*.094,0,0)
-      shoe.position.set(s*(seated ? .122 : .125+.045*windup)-pelvis.position.x,
-        .084+.122*lift+.105*bounce-pelvis.position.y,
+      shoe.position.set(s*(seated ? .122 : .125+.045*windup+.052*victory+.038*defeat)-pelvis.position.x,
+        .084+.122*lift+.105*bounce+.169*flight-pelvis.position.y,
         (seated ? .405+.035*s : .216*stride*s-.11*hit*s)-pelvis.position.z)
       shoe.rotation.set(-.14*lift,.088*s,0)
       pole.set(.073*s,0,1)
@@ -461,10 +522,12 @@ export function createPassenger(style: number) {
       aim(shin,shoe.position,.344)
     }
 
-    phone.visible = reading
-    phone.position.set(-.035,.366+.012*breath,.33)
-    phone.rotation.set(-.395,.08,.036*sway)
-    flute.visible = playing || striking || carry
+    if (reading) {
+      phone.position.set(-.035,.366+.012*breath,.33)
+      phone.rotation.set(-.395,.08,.036*sway)
+    }
+    const hasFlute = playing || striking || carry
+    mesh.geometry = hasFlute ? figure.flute : reading ? figure.phone : figure.body
     if (playing) {
       grip.set(-.334+.151*feint,.153+.324*feint,.212+.251*feint)
       fluteDir.set(-.313+.118*feint+.165*Math.sin(t*8.1),.921-.543*feint,.212+.72*feint).normalize()
@@ -483,7 +546,7 @@ export function createPassenger(style: number) {
       fluteDir.set(-.27,.64,.719).lerp(target.set(-.61+.2*sweep+1.12*through, .718-.566*sweep-.775*through, -.33+1.325*sweep-.616*through),swing).normalize()
       flute.position.copy(grip).addScaledVector(fluteDir,-.09)
     }
-    if (flute.visible) flute.quaternion.setFromUnitVectors(up,fluteDir)
+    if (hasFlute) flute.quaternion.setFromUnitVectors(up,fluteDir)
 
     for (const {s,upper,lower} of arms) {
       upper.position.set(s*(long ? .19 : .21),.376,0)
@@ -504,6 +567,17 @@ export function createPassenger(style: number) {
       }
       if (dancing) target.set(s*(.384+.093*s*toss),.196+.127*s*toss,.224+.067*Math.cos(rhythm)*s)
       if (cheering) target.set(s*(.393+.042*breath),.75+.074*bounce,.105+.076*sway)
+      if (winning) {
+        // A quick knee dip, airborne fist pump and a sustained asymmetric V.
+        const raise = s===-1 ? victory : curve(p,.21,.565)
+        target.x += s*.123*raise
+        target.y += (s===-1 ? .875 : .766)*raise+.046*pump*s+.166*spring
+        target.z += .088*raise+.086*spring
+      } else if (defeat) {
+        // One palm to the brow, the other arm hanging over a bent knee.
+        if (s===-1) target.lerp(grip.set(-.132,.572+.012*breath,.171),defeat)
+        else target.lerp(grip.set(.208,-.047,.213),defeat)
+      }
       if (hurt) {
         target.x += s*.293*hurt
         target.z += .144*hurt

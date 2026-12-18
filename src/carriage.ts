@@ -15,8 +15,39 @@ function print(w: number, h: number, draw: (p: Pen) => void, transparent = false
   draw(sheet.getContext('2d')!)
   const map = new THREE.CanvasTexture(sheet)
   map.colorSpace = THREE.SRGBColorSpace
-  map.anisotropy = 4
+  map.anisotropy = 2
   return new THREE.MeshBasicMaterial({ map, transparent, depthWrite: !transparent })
+}
+
+// Pack opaque station graphics together. Leave a gutter for mip filtering,
+// and keep scrolling window maps and transparent glass on their own surfaces.
+function signage(sheets:THREE.MeshBasicMaterial[]) {
+  const atlas=document.createElement('canvas')
+  atlas.width=2048
+  const slots=new Map<THREE.Material,{x:number,y:number,w:number,h:number}>()
+  let x=8,y=8,row=0
+  const source=(sheet:THREE.MeshBasicMaterial)=>sheet.map!.image as HTMLCanvasElement
+  sheets.sort((a,b)=>source(b).height-source(a).height)
+  for(const sheet of sheets){
+    const {width:w,height:h}=source(sheet)
+    if(x+w+8>atlas.width){x=8;y+=row+16;row=0}
+    slots.set(sheet,{x,y,w,h})
+    row=Math.max(row,h)
+    x+=w+16
+  }
+  atlas.height=y+row+8
+  const pen=atlas.getContext('2d')!
+  for(const sheet of sheets){
+    const {x,y}=slots.get(sheet)!
+    pen.drawImage(source(sheet),x,y)
+    sheet.map!.dispose()
+    sheet.map=null
+    sheet.dispose()
+  }
+  const map=new THREE.CanvasTexture(atlas)
+  map.colorSpace=THREE.SRGBColorSpace
+  const material=new THREE.MeshBasicMaterial({map})
+  return {slots,material,width:atlas.width,height:atlas.height}
 }
 
 function type(p: Pen, s: string, x: number, y: number, size: number, color: string) {
@@ -163,12 +194,12 @@ function cityscape() {
 
 // Each independently moving assembly is batched by material. Solid parts share
 // a single vertex-coloured surface, including the upholstered seats and trim.
-export function createCarriage() {
+export function createCarriage(cutaway=false) {
   const root = new THREE.Group()
   root.name = '서울 2호선'
   const near = new THREE.Group(), roof = new THREE.Group()
   const exits: {part:THREE.Group, direction:number}[] = []
-  const paint = new THREE.MeshStandardMaterial({vertexColors:true, roughness:.72})
+  const paint = new THREE.MeshLambertMaterial({vertexColors:true})
   const {skyline,rail,glass} = cityscape()
   const ads = [0,1,2,3].map(poster)
   const boards = [sign(1),sign(2)]
@@ -210,6 +241,26 @@ export function createCarriage() {
     type(p,'2호선',320,274,55,'#173743')
     type(p,'Line 2',320,339,30,'#088963')
   })
+  const coachNumber=print(640,124,p=>{
+    p.fillStyle='#18374c'
+    p.fillRect(0,0,640,124)
+    disk(p,72,62,48,'#009b61')
+    type(p,'2',72,65,70,'#fff')
+    type(p,'삼성 방면',274,64,56,'#fffde9')
+    type(p,'▶  2026',521,65,44,'#fbd166')
+  })
+  const call=print(192,256,p=>{
+    p.fillStyle='#fff5db'
+    p.fillRect(0,0,192,256)
+    type(p,'비상통화',96,41,34,'#9a4031')
+    for(let i=0;i<5;i++){
+      p.fillStyle='#44566a'
+      p.fillRect(36,79+i*12,120,6)
+    }
+    disk(p,96,194,42,'#ffe1ae')
+    disk(p,96,194,33,'#dd463c')
+  })
+  const atlas=signage([...ads,...boards,route,warning,platform,coachNumber,call])
   let group=root
   const parts = new Map<THREE.Group, Map<THREE.Material, THREE.BufferGeometry[]>>()
   function put(g:THREE.BufferGeometry,c:Ink,x:number,y:number,z:number) {
@@ -237,7 +288,7 @@ export function createCarriage() {
     put(g,c,x,y,z)
   }
   function bar(x:number,y:number,z:number,h:number,r:number,c:Ink,axis:'x'|'y'|'z'='y') {
-    const g=new THREE.CylinderGeometry(r,r,h,12)
+    const g=new THREE.CylinderGeometry(r,r,h,9)
     if(axis==='z') g.rotateX(pi/2)
     if(axis==='x') g.rotateZ(pi/2)
     put(g,c,x,y,z)
@@ -255,11 +306,15 @@ export function createCarriage() {
     s.quadraticCurveTo(0,0,r,0)
     const g = new THREE.ShapeGeometry(s,5)
     const uv=g.getAttribute('uv'), pos=g.getAttribute('position')
+    const slot=typeof c==='number'?undefined:atlas.slots.get(c)
     for(let i=0;i<uv.count;i++) {
-      uv.setXY(i,span ? (pos.getX(i)-w/2-z)/span : pos.getX(i)/w, pos.getY(i)/h)
+      const u=span ? (pos.getX(i)-w/2-z)/span : pos.getX(i)/w
+      const v=pos.getY(i)/h
+      if(slot)uv.setXY(i,(slot.x+u*slot.w)/atlas.width,1-(slot.y+(1-v)*slot.h)/atlas.height)
+      else uv.setXY(i,u,v)
     }
     g.translate(-w/2,-h/2,0).rotateY(pi/2)
-    put(g,c,x,y,z)
+    put(g,slot?atlas.material:c,x,y,z)
   }
   function windowPane(x:number,y:number,z:number,w:number,h:number) {
     panel(x,y,z,w+.17,h+.17,steel,.18)
@@ -271,7 +326,8 @@ export function createCarriage() {
 
   // Inlaid floor with light reflected from the ceiling, and darker tread
   // plates at each entrance. The near bench shadow goes away in cutaway.
-  const vinyl=print(640,2400,p=>{
+  const vinyl=print(480,1800,p=>{
+    p.scale(.75,.75)
     const g=p.createLinearGradient(0,0,640,0)
     g.addColorStop(0,'#79969d')
     g.addColorStop(.19,'#9cb4b9')
@@ -288,7 +344,7 @@ export function createCarriage() {
       p.fillStyle='#66899230'
       p.fillRect(0,i*100,640,1.4)
     }
-    for(let i=0;i<64000;i++){
+    for(let i=0;i<30000;i++){
       p.fillStyle=i%2 ? '#fff8dd4d' : '#41657828'
       p.fillRect(640*((i*.737368)%1),2400*((i*.3463091)%1),1.8,1.8)
     }
@@ -381,7 +437,7 @@ export function createCarriage() {
       [0,.103],[.052,.064],[.111,-.055],[.085,-.089],
       [0,-.091],[-.085,-.089],[-.111,-.055],[-.052,.064],
     ].map(([a,b])=>new THREE.Vector3(0,b,a)),true)
-    put(new THREE.TubeGeometry(path,20,.019,7,true),yellow,-1.414,2.31,z)
+    put(new THREE.TubeGeometry(path,16,.019,6,true),yellow,-1.414,2.31,z)
   }
 
   function wall(side:THREE.Group,mirror:boolean) {
@@ -441,27 +497,7 @@ export function createCarriage() {
     }
   }
   wall(new THREE.Group(),false)
-  wall(near,true)
 
-  const coachNumber=print(640,124,p=>{
-    p.fillStyle='#18374c'
-    p.fillRect(0,0,640,124)
-    disk(p,72,62,48,'#009b61')
-    type(p,'2',72,65,70,'#fff')
-    type(p,'삼성 방면',274,64,56,'#fffde9')
-    type(p,'▶  2026',521,65,44,'#fbd166')
-  })
-  const call=print(192,256,p=>{
-    p.fillStyle='#fff5db'
-    p.fillRect(0,0,192,256)
-    type(p,'비상통화',96,41,34,'#9a4031')
-    for(let i=0;i<5;i++){
-      p.fillStyle='#44566a'
-      p.fillRect(36,79+i*12,120,6)
-    }
-    disk(p,96,194,42,'#ffe1ae')
-    disk(p,96,194,33,'#dd463c')
-  })
   for(const direction of [-1,1]) {
     group = new THREE.Group()
     group.rotation.y=direction*pi/2
@@ -487,35 +523,43 @@ export function createCarriage() {
     panel(-7.807,1.615,-1.373,.675,1.098,ads[direction<0?1:2],.019)
   }
 
-  group=roof
-  root.add(roof)
-  box(0,3.116,0,4.22,.146,16.117,cream,.045)
-  for(const d of [-1,1]) {
-    box(d*1.659,3.003,0,.59,.115,15.88,0xd5dad1,.047)
-    box(d*.86,3.002,0,.481,.128,15.93,steel,.044)
-    for(let i=0;i<8;i++) {
-      box(d*.86,2.936,-7+i*2,.389,.047,1.918,light,.022)
+  function addShell() {
+    wall(near,true)
+    group=roof
+    root.add(roof)
+    box(0,3.116,0,4.22,.146,16.117,cream,.045)
+    for(const d of [-1,1]) {
+      box(d*1.659,3.003,0,.59,.115,15.88,0xd5dad1,.047)
+      box(d*.86,3.002,0,.481,.128,15.93,steel,.044)
+      for(let i=0;i<8;i++) {
+        box(d*.86,2.936,-7+i*2,.389,.047,1.918,light,.022)
+      }
+      for(const z of [-7.6,-4.45,-2.5,0,2.5,4.45,7.6]){
+        bar(d*1.414,2.797,z,.366,.026,steel)
+        bar(d*1.414,2.935,z,.068,.063,navy)
+      }
     }
-    for(const z of [-7.6,-4.45,-2.5,0,2.5,4.45,7.6]){
-      bar(d*1.414,2.797,z,.366,.026,steel)
-      bar(d*1.414,2.935,z,.068,.063,navy)
-    }
-  }
-  for(const z of [-6.12,-3.5,0,3.5,6.12]) {
-    box(0,3.012,z,.858,.081,1.57,0xc9d8d4,.034)
-    for(let i=0;i<12;i++) box(0,2.966,z-.652+i*.118,.692,.017,.046,0x708993)
-  }
-
-  for(const [parent,materials] of parts) {
-    for(const [material,geometries] of materials) {
-      const merged=mergeGeometries(geometries)
-      const mesh=new THREE.Mesh(merged,material)
-      mesh.receiveShadow=material===paint
-      parent.add(mesh)
-      geometries.forEach(g=>g.dispose())
+    for(const z of [-6.12,-3.5,0,3.5,6.12]) {
+      box(0,3.012,z,.858,.081,1.57,0xc9d8d4,.034)
+      for(let i=0;i<12;i++) box(0,2.966,z-.652+i*.118,.692,.017,.046,0x708993)
     }
   }
-  parts.clear()
+  function flush(){
+    for(const [parent,materials] of parts) {
+      for(const [material,geometries] of materials) {
+        const merged=mergeGeometries(geometries)
+        const mesh=new THREE.Mesh(merged,material)
+        if(material===paint) merged.deleteAttribute('uv')
+        mesh.matrixAutoUpdate=false
+        parent.add(mesh)
+        geometries.forEach(g=>g.dispose())
+      }
+    }
+    parts.clear()
+  }
+  // The usual side view never builds the roof or the hidden half of the car.
+  if(!cutaway)addShell()
+  flush()
   let lastTime=0, distance=0
   function update(timeSeconds:number,doorsOpen:number) {
     const open=THREE.MathUtils.clamp(doorsOpen,0,1)
@@ -527,6 +571,7 @@ export function createCarriage() {
     rail.map!.offset.x=distance*.42
   }
   function setCutaway(cut:boolean) {
+    if(!cut && !near.parent){addShell();flush()}
     near.visible=roof.visible=!cut
   }
   return {root,setCutaway,update}
